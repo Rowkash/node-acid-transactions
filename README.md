@@ -1,27 +1,37 @@
 # Transaction API
 
-A modular Node.js backend application demonstrating how to work with financial transactions using **Fastify**, **Drizzle ORM**, **PostgreSQL**, and **Zod**.
+A modular Node.js backend application demonstrating how to work with financial transactions using **Fastify**, **Drizzle ORM**, **PostgreSQL**, **BullMQ**, and **Zod**.
 
 The project also includes a data generation endpoint powered by **drizzle-seed** and a **k6** load test that generates transactions between users.
 
 ## Tech Stack
 
-* **Node.js** — JavaScript runtime
-* **TypeScript** — type-safe development
-* **Fastify** — web framework
-* **Drizzle ORM** — SQL ORM
-* **PostgreSQL** — relational database
-* **Zod** — request validation and schemas
-* **drizzle-seed** — test data generation
-* **k6** — load testing
-* **pnpm** — package manager
-* **Docker Compose** — PostgreSQL containerization
+- **Node.js** — JavaScript runtime
+- **TypeScript** — type-safe development
+- **Fastify** — web framework
+- **Drizzle ORM** — SQL ORM
+- **PostgreSQL** — relational database
+- **BullMQ** — Redis-backed background job queue
+- **Bull Board** — Dashboard UI for BullMQ job queues
+- **Zod** — request validation and schemas
+- **drizzle-seed** — test data generation
+- **k6** — load testing
+- **pnpm** — package manager
+- **Docker Compose** — PostgreSQL containerization
 
 ## Project Overview
 
-The main purpose of this project is to demonstrate transaction processing in a modular Node.js application.
+The main purpose of this project is to demonstrate both synchronous and asynchronous transaction processing in a modular Node.js application.
 
-The workflow is:
+For asynchronous transfers (`POST /transactions/async`), the project uses the **Transactional Outbox** pattern together with **BullMQ**:
+
+1. A dedicated method creates a transaction in `pending` status and inserts an outbox event within a single database transaction.
+2. `OutboxEventsService` continuously polls pending outbox events (locking batches with `FOR UPDATE SKIP LOCKED`), enqueues jobs into BullMQ, and marks published events as `completed`.
+3. A background recovery loop periodically resets stuck `processing` events back to `pending`.
+4. A BullMQ worker consumes queue jobs and executes the transfer logic in `TransactionsService`.
+5. On application shutdown, the publisher loop and recovery timer are stopped gracefully.
+
+The general load-testing workflow is:
 
 1. Start PostgreSQL using Docker Compose.
 2. Apply the database schema using Drizzle Kit.
@@ -39,7 +49,7 @@ The application follows a modular architecture:
 ```text
 src/
 ├── users/         # Users module (routes, controller, service, schema)
-├── transactions/  # Transactions module (routes, controller, service, schema, dto)
+├── transactions/  # Transactions module (routes, controller, service, schema, dto, outbox, queue/worker)
 ├── common/        # Shared core (drizzle.service, exception.filter, config, etc.)
 ├── app.ts         # Fastify application setup
 └── main.ts        # Application entry point
@@ -53,16 +63,16 @@ Responsible for user-related functionality, including generating test users and 
 
 #### Transactions
 
-Responsible for transaction creation and transaction processing.
+Responsible for synchronous and asynchronous transaction creation, outbox publishing and stuck-event recovery, BullMQ job enqueueing, and worker-based transfer execution.
 
 #### Common
 
 Contains shared application infrastructure such as:
 
-* Database service
-* Configuration service
-* HTTP errors
-* Global exception handling
+- Database service
+- Configuration service
+- HTTP errors
+- Global exception handling
 
 ## Getting Started
 
@@ -70,14 +80,14 @@ Contains shared application infrastructure such as:
 
 Make sure you have the following installed:
 
-* Node.js
-* pnpm/npm
-* Docker (not neccessary)
-* Docker Compose (not neccessary)
+- Node.js
+- pnpm/npm
+- Docker (not neccessary)
+- Docker Compose (not neccessary)
 
 For load testing:
 
-* [k6](https://k6.io/)
+- [k6](https://k6.io/)
 
 ### Installation
 
@@ -95,11 +105,11 @@ cp .env.example .env
 
 Configure the required environment variables in `.env`.
 
-## Start PostgreSQL
+## Start PostgreSQL & Redis
 
-The project includes a `docker-compose.yml` file for running PostgreSQL.
+The project includes a `docker-compose.yml` file for running PostgreSQL & Redis.
 
-Start the database (you can skip if you run PostgreSQL without docker):
+Start the database (you can skip if you run PostgreSQL & Redis without docker):
 
 ```bash
 docker compose up -d
@@ -110,6 +120,8 @@ You can check the running containers with:
 ```bash
 docker compose ps
 ```
+
+The `docker-compose.yml` also includes **Bull Board** dashboard UI so you can see jobs processing in your Browser (PORT is 5000)
 
 ## Database Setup
 
@@ -185,7 +197,7 @@ pnpm clean
 POST /transactions
 ```
 
-Creates a new transaction between two users.
+Creates and processes a transaction between two users.
 
 #### Request example
 
@@ -210,6 +222,25 @@ Creates a new transaction between two users.
   "status": "completed",
   "updatedAt": "2026-09-28T18:54:12.507Z",
   "createdAt": "2026-09-28T18:54:12.507Z"
+}
+```
+
+### Create Transaction Async
+
+```http
+POST /transactions/async
+```
+
+Creates a transaction in `pending` status and records an outbox event in a single database transaction for background processing via BullMQ.
+
+#### Request example
+
+```json
+{
+  "idempotencyKey": "b205af5e-db4d-4425-97bf-0d86bb091e7e",
+  "fromUserId": "00f9c0da-002f-4a3c-a1ee-69d24697d1f5",
+  "toUserId": "03c51cd2-2aba-4d2c-08e6-27dd78d49396",
+  "amount": "10.50"
 }
 ```
 
@@ -242,6 +273,14 @@ Returns an array containing the IDs of all generated users.
 ```
 
 The endpoint returns user IDs only, rather than complete user objects. These IDs are used by the k6 load test to create transactions.
+
+## Asynchronous Processing & Outbox
+
+- **Atomic creation:** a method in `TransactionsService` creates the transaction in `pending` status and inserts the outbox event within one DB transaction.
+- **Outbox publisher:** `startOutboxPublisher` continuously reads pending events in batches, locks them via `FOR UPDATE SKIP LOCKED`, enqueues jobs into BullMQ, and marks events as `completed`.
+- **Stuck events recovery:** `startEventsRecoveryLoop` periodically checks for events stuck in `processing` past the timeout and returns them to `pending`.
+- **Queue & worker:** BullMQ handles job queuing while a worker delegates transfer execution to `TransactionsService`.
+- **Graceful shutdown:** `stopOutboxPublisher` and `stopEventsRecoveryLoop` stop the publisher loop and clear the recovery interval when the app shuts down.
 
 ## Idempotency
 
@@ -380,10 +419,11 @@ This project is primarily an example application for demonstrating transaction p
 
 The included load-testing workflow makes it possible to:
 
-* generate a controlled set of test users;
-* retrieve their IDs;
-* create a large number of transactions;
-* test transaction processing under load;
-* work with PostgreSQL transactions through Drizzle ORM;
-* validate API input with Zod;
-* handle duplicate requests using idempotency keys.
+- generate a controlled set of test users;
+- retrieve their IDs;
+- create a large number of transactions;
+- test transaction processing under load;
+- work with PostgreSQL transactions through Drizzle ORM;
+- validate API input with Zod;
+- handle duplicate requests using idempotency keys;
+- process transfers asynchronously via Transactional Outbox and BullMQ.
