@@ -8,7 +8,10 @@ export class TransactionsRoutes {
   register(app: FastifyInstance) {
     app.register(
       (router) => {
-        router.post('/', this.controller.create.bind(this.controller));
+        router.post('/', (req, reply) => this.controller.create(req, reply));
+        router.post('/async', (req, reply) =>
+          this.controller.createAsync(req, reply),
+        );
       },
       {
         prefix: '/transactions',

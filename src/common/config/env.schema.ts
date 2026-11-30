@@ -3,7 +3,6 @@ import { z as zod } from 'zod';
 export enum NodeEnvEnum {
   PRODUCTION = 'production',
   DEVELOPMENT = 'development',
-  TEST = 'test',
 }
 
 const appSchema = zod.object({
@@ -12,17 +11,27 @@ const appSchema = zod.object({
 });
 
 const postgresSchema = zod.object({
-  POSTGRES_HOST: zod.string().min(1),
-  POSTGRES_PORT: zod.coerce.number().default(5432),
-  POSTGRES_USER: zod.string().min(1),
-  POSTGRES_PASSWORD: zod.string().min(1),
-  POSTGRES_DB: zod.string().min(1),
   DATABASE_URL: zod.url(),
+});
+
+const redisSchema = zod.object({
+  REDIS_URI: zod.url(),
+});
+
+const workersSchema = zod.object({
+  TRANSFER_WORKER_CONCURRENCY: zod.coerce.number().min(1).default(5),
+  TRANSFER_WORKER_RATE_LIMIT_MAX: zod.coerce.number().min(1).default(20),
+  TRANSFER_WORKER_RATE_LIMIT_DURATION_MS: zod.coerce
+    .number()
+    .min(10)
+    .default(1000),
 });
 
 export const envSchema = zod.object({
   ...appSchema.shape,
   ...postgresSchema.shape,
+  ...redisSchema.shape,
+  ...workersSchema.shape,
 });
 
 export type EnvConfig = zod.infer<typeof envSchema>;

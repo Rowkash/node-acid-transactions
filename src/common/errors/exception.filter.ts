@@ -1,16 +1,17 @@
 import { z as zod, ZodError } from 'zod';
 import { constants as statusCode } from 'node:http2';
-import { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
+import {
+  type FastifyError,
+  FastifyReply,
+  FastifyRequest,
+  errorCodes,
+} from 'fastify';
 
 import { HttpError } from '@/common/errors/http-error';
 import { STATUS_CODES } from 'http';
 
 export class ExceptionFilter {
-  public handle(
-    error: FastifyError | ZodError | HttpError,
-    request: FastifyRequest,
-    reply: FastifyReply,
-  ) {
+  public handle(error: unknown, request: FastifyRequest, reply: FastifyReply) {
     switch (true) {
       case error instanceof ZodError:
         return this.handleZodError(error, reply);
@@ -70,11 +71,13 @@ export class ExceptionFilter {
     });
   }
 
-  private isFastifyError(error: any): error is FastifyError {
+  private isFastifyError(error: unknown): error is FastifyError {
     return (
+      typeof error === 'object' &&
+      error !== null &&
       'code' in error &&
       typeof error.code === 'string' &&
-      error.code.startsWith('FST_ERR_')
+      error.code in errorCodes
     );
   }
 }

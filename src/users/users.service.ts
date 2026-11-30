@@ -1,7 +1,7 @@
 import { seed } from 'drizzle-seed';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
-import { usersTable } from '@/users/schemas/user.schema';
+import { TUserSchema, usersTable } from '@/users/schemas/user.schema';
 
 export class UserService {
   constructor(private readonly dbClient: NodePgDatabase) {}
@@ -19,7 +19,7 @@ export class UserService {
     );
   }
 
-  async getUsers() {
+  async getArrayUsersIds(): Promise<TUserSchema['id'][]> {
     const users = await this.dbClient
       .select({ id: usersTable.id })
       .from(usersTable);

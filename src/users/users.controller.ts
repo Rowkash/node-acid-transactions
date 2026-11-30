@@ -8,13 +8,15 @@ export class UserController {
 
   async generate(req: FastifyRequest, res: FastifyReply) {
     await this.service.generate();
-    return res.code(statusCode.HTTP_STATUS_CREATED).send({
+    res.statusCode = statusCode.HTTP_STATUS_CREATED;
+    return {
       message: 'User generated successfully.',
-    });
+    };
   }
 
   async getUsers(req: FastifyRequest, res: FastifyReply) {
-    const users = await this.service.getUsers();
-    return res.code(statusCode.HTTP_STATUS_OK).send({ result: users });
+    const users = await this.service.getArrayUsersIds();
+    res.statusCode = statusCode.HTTP_STATUS_OK;
+    return { result: users };
   }
 }

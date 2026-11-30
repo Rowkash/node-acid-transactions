@@ -3,23 +3,28 @@ import { FastifyInstance } from 'fastify/types/instance';
 
 import { EnvEnum } from '@/common/config/env.enum';
 import { UsersModule } from '@/users/users.module';
-import { ExceptionFilter } from '@/common/exception.filter';
+import { ExceptionFilter } from '@/common/errors/exception.filter';
 import { DrizzleService } from '@/common/db/drizzle.service';
 import { ConfigService } from '@/common/config/config.service';
 import { TransactionsModule } from '@/transactions/transactions.module';
+import { QueueService } from '@/common/bull/bull-queues.service';
 
 export class App {
   private readonly fastify: FastifyInstance;
   private readonly drizzleService: DrizzleService;
   private readonly usersModule: UsersModule;
   private readonly transactionsModule: TransactionsModule;
+  private readonly queuesService: QueueService;
 
   constructor(private readonly configService: ConfigService) {
-    this.fastify = this.fastify = Fastify({ logger: true });
+    this.fastify = Fastify({ logger: true });
     this.drizzleService = new DrizzleService(this.configService);
+    this.queuesService = new QueueService(this.configService);
     this.usersModule = new UsersModule(this.drizzleService.client);
     this.transactionsModule = new TransactionsModule(
       this.drizzleService.client,
+      this.queuesService,
+      this.configService,
     );
   }
 
@@ -33,7 +38,9 @@ export class App {
 
   private useFilters() {
     const exceptionFilter = new ExceptionFilter();
-    this.fastify.setErrorHandler(exceptionFilter.handle.bind(exceptionFilter));
+    this.fastify.setErrorHandler((error, request, reply) =>
+      exceptionFilter.handle(error, request, reply),
+    );
   }
 
   private useGracefulShutdown() {
@@ -54,11 +61,16 @@ export class App {
     try {
       await this.fastify.close();
       this.fastify.log.info('Server successfully closed');
+      await this.transactionsModule.transactionsWorker.close();
+      this.transactionsModule.outboxEventsService.stopOutboxPublisher();
+      this.transactionsModule.outboxEventsService.stopEventsRecoveryLoop();
       await this.drizzleService.disconnect();
+
       clearTimeout(forceExitTimeout);
       console.info('Shutdown complete.');
       process.exit(0);
     } catch (error) {
+      clearTimeout(forceExitTimeout);
       console.error('Shutdown error', error);
       process.exit(1);
     }
@@ -71,6 +83,8 @@ export class App {
     await this.drizzleService.connect();
     this.useGracefulShutdown();
 
+    void this.transactionsModule.outboxEventsService.startOutboxPublisher();
+    this.transactionsModule.outboxEventsService.startEventsRecoveryLoop();
     await this.fastify.listen({ port: PORT });
   }
 }

@@ -8,10 +8,9 @@ export class UsersRoutes {
   register(app: FastifyInstance) {
     app.register(
       (router) => {
-        router.get('/', this.controller.getUsers.bind(this.controller));
-        router.post(
-          '/generate',
-          this.controller.generate.bind(this.controller),
+        router.get('/', (req, reply) => this.controller.getUsers(req, reply));
+        router.post('/generate', (req, reply) =>
+          this.controller.generate(req, reply),
         );
       },
       {
